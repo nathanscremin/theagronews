@@ -33,6 +33,17 @@ class SchemaValidationError(MigrationError):
     """Raised when the database schema does not match the application version."""
 
 
+def _migration_checksums(contents: bytes) -> tuple[str, frozenset[str]]:
+    normalized = contents.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    checksum = hashlib.sha256(normalized).hexdigest()
+    accepted = {
+        checksum,
+        hashlib.sha256(contents).hexdigest(),
+        hashlib.sha256(normalized.replace(b"\n", b"\r\n")).hexdigest(),
+    }
+    return checksum, frozenset(accepted)
+
+
 @dataclass(frozen=True)
 class Migration:
     version: int
@@ -42,6 +53,7 @@ class Migration:
     supported_backends: frozenset[str]
     module: Any
     checksum: str
+    accepted_checksums: frozenset[str]
 
     @property
     def expected_schema(self) -> dict[str, Any]:
@@ -65,6 +77,7 @@ def load_migrations() -> tuple[Migration, ...]:
     for path in sorted(versions_path.glob("[0-9][0-9][0-9][0-9]_*.py")):
         module_name = f"{_VERSIONS_PACKAGE}.{path.stem}"
         module = importlib.import_module(module_name)
+        checksum, accepted_checksums = _migration_checksums(path.read_bytes())
         migrations.append(
             Migration(
                 version=int(module.VERSION),
@@ -73,7 +86,8 @@ def load_migrations() -> tuple[Migration, ...]:
                 depends_on=module.DEPENDS_ON,
                 supported_backends=frozenset(module.SUPPORTED_BACKENDS),
                 module=module,
-                checksum=hashlib.sha256(path.read_bytes()).hexdigest(),
+                checksum=checksum,
+                accepted_checksums=accepted_checksums,
             )
         )
 
@@ -475,7 +489,7 @@ class MigrationRunner:
                     f"identificador incompatível na versão {version}: {migration_id}"
                 )
                 continue
-            if row["checksum"] != migration.checksum:
+            if row["checksum"] not in migration.accepted_checksums:
                 errors.append(
                     f"checksum divergente na migração {migration_id}"
                 )
