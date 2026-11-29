@@ -4,9 +4,15 @@ import { getAllNews, getRelatedNews } from '../../lib/content';
 
 export async function getStaticPaths() {
   const newsList = await getAllNews();
+  const seenSlugs = new Set<string>();
 
   return Promise.all(
     newsList.map(async (newsItem) => {
+      if (seenSlugs.has(newsItem.slug)) {
+        throw new Error(`Rota duplicada detectada em /noticia/[slug]: "${newsItem.slug}"`);
+      }
+      seenSlugs.add(newsItem.slug);
+
       const relatedNewsItems = await getRelatedNews(newsItem.id, 3);
       return {
         params: { slug: newsItem.slug },

@@ -1,7 +1,7 @@
 ---
 import BaseLayout from './BaseLayout.astro';
 import type { Edition, NewsItem } from '../types/content';
-import { getEditionUrl, getNewsUrl } from '../lib/urls';
+import { getCanonicalUrl, getEditionUrl, getNewsUrl } from '../lib/urls';
 
 interface Props {
   edition: Edition;
@@ -223,7 +223,7 @@ const categoryImages: Record<string, string> = {
 
               <div class="newsletter-whatsapp-share">
                 <a
-                  href={`https://api.whatsapp.com/send?text=${encodeURIComponent(item.title + ' - Leia no the agro news: ')}`}
+                  href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`${item.title} - Leia no the agro news: ${getCanonicalUrl(getNewsUrl(item.slug))}`)}`}
                   target="_blank"
                   rel="noopener"
                   class="whatsapp-share-link"

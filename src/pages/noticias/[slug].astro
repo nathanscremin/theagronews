@@ -7,9 +7,18 @@ export async function getStaticPaths() {
   const allNews = await getAllNews();
 
   return editions.map((edition) => {
-    const newsItems = allNews.filter(
-      (n) => edition.news.includes(n.id) || n.edition_id === edition.id
-    );
+    const editionOrder = new Map(edition.news.map((id, index) => [id, index]));
+    const newsItems = allNews
+      .filter((n) => editionOrder.has(n.id) || n.edition_id === edition.id)
+      .sort((a, b) => {
+        const orderA = editionOrder.get(a.id);
+        const orderB = editionOrder.get(b.id);
+        if (orderA !== undefined && orderB !== undefined) return orderA - orderB;
+        if (orderA !== undefined) return -1;
+        if (orderB !== undefined) return 1;
+        return new Date(b.published_at).getTime() - new Date(a.published_at).getTime();
+      });
+
     return {
       params: { slug: edition.slug },
       props: { edition, newsItems },

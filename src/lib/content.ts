@@ -1,16 +1,68 @@
 import { getCollection } from 'astro:content';
 import type { NewsItem, Edition, Category } from '../types/content';
 
+function assertUniqueCollectionEntries<T extends { id: string; slug: string }>(
+  collectionName: string,
+  items: Array<{ entryId: string; data: T }>
+): T[] {
+  const seenIds = new Map<string, string>();
+  const seenSlugs = new Map<string, string>();
+
+  return items.map(({ entryId, data }) => {
+    const cleanId = data.id?.trim();
+    const cleanSlug = data.slug?.trim().replace(/^\/+|\/+$/g, '');
+
+    if (!cleanId) {
+      throw new Error(`Coleção "${collectionName}" possui entrada "${entryId}" sem campo "id".`);
+    }
+    if (!cleanSlug || cleanSlug.includes('/')) {
+      throw new Error(
+        `Coleção "${collectionName}" possui entrada "${entryId}" (id="${cleanId}") com slug inválido: "${data.slug}".`
+      );
+    }
+
+    const prevIdEntry = seenIds.get(cleanId);
+    if (prevIdEntry) {
+      throw new Error(
+        `ID duplicado "${cleanId}" na coleção "${collectionName}": "${prevIdEntry}" e "${entryId}".`
+      );
+    }
+    seenIds.set(cleanId, entryId);
+
+    const prevSlugEntry = seenSlugs.get(cleanSlug);
+    if (prevSlugEntry) {
+      throw new Error(
+        `Slug duplicado "${cleanSlug}" na coleção "${collectionName}": "${prevSlugEntry}" e "${entryId}".`
+      );
+    }
+    seenSlugs.set(cleanSlug, entryId);
+
+    return {
+      ...data,
+      id: cleanId,
+      slug: cleanSlug,
+    };
+  });
+}
+
 export async function getAllNews(): Promise<NewsItem[]> {
   const newsEntries = await getCollection('news');
-  return newsEntries
-    .map((entry) => entry.data as NewsItem)
-    .sort((a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime());
+  const validated = assertUniqueCollectionEntries(
+    'news',
+    newsEntries.map((entry) => ({
+      entryId: entry.id,
+      data: entry.data as NewsItem,
+    }))
+  );
+  return validated.sort(
+    (a, b) => new Date(b.published_at).getTime() - new Date(a.published_at).getTime()
+  );
 }
 
 export async function getNewsBySlug(slug: string): Promise<NewsItem | undefined> {
+  const normalized = slug.trim().replace(/^\/+|\/+$/g, '');
   const allNews = await getAllNews();
-  return allNews.find((item) => item.slug === slug);
+  return allNews.find((item) => item.slug === normalized);
 }
 
 export async function getNewsById(id: string): Promise<NewsItem | undefined> {
@@ -25,14 +77,20 @@ export async function getNewsByCategory(categorySlug: string): Promise<NewsItem[
 
 export async function getAllEditions(): Promise<Edition[]> {
   const editionEntries = await getCollection('editions');
-  return editionEntries
-    .map((entry) => entry.data as Edition)
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  const validated = assertUniqueCollectionEntries(
+    'editions',
+    editionEntries.map((entry) => ({
+      entryId: entry.id,
+      data: entry.data as Edition,
+    }))
+  );
+  return validated.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 }
 
 export async function getEditionBySlug(slug: string): Promise<Edition | undefined> {
+  const normalized = slug.trim().replace(/^\/+|\/+$/g, '');
   const allEditions = await getAllEditions();
-  return allEditions.find((item) => item.slug === slug);
+  return allEditions.find((item) => item.slug === normalized);
 }
 
 export async function getLatestEdition(): Promise<Edition | undefined> {
@@ -42,7 +100,13 @@ export async function getLatestEdition(): Promise<Edition | undefined> {
 
 export async function getAllCategories(): Promise<Category[]> {
   const categoryEntries = await getCollection('categories');
-  return categoryEntries.map((entry) => entry.data as Category);
+  return assertUniqueCollectionEntries(
+    'categories',
+    categoryEntries.map((entry) => ({
+      entryId: entry.id,
+      data: entry.data as Category,
+    }))
+  );
 }
 
 export async function getCategoryBySlug(slug: string): Promise<Category | undefined> {

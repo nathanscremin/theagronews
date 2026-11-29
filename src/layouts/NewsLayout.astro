@@ -151,7 +151,7 @@ const seo = {
       <!-- WhatsApp Share Link -->
       <div class="newsletter-whatsapp-share">
         <a
-          href={`https://api.whatsapp.com/send?text=${encodeURIComponent(newsItem.title + ' - the agro news: ')}`}
+          href={`https://api.whatsapp.com/send?text=${encodeURIComponent(`${newsItem.title} - the agro news: ${canonicalUrl}`)}`}
           target="_blank"
           rel="noopener"
           class="whatsapp-share-link"

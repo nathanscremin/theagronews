@@ -86,7 +86,7 @@ def normalizar_slug(texto: str) -> str:
     """Gera um slug amigável em kebab-case a partir de um título."""
     texto = unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode("utf-8")
     texto = re.sub(r"[^\w\s-]", "", texto).strip().lower()
-    slug = re.sub(r"[-\s]+", "-", texto)
+    slug = re.sub(r"[_\-\s]+", "-", texto)
     return slug[:70].strip("-")
 
 
@@ -158,6 +158,12 @@ class ValidadorSchemaAstro:
             if not dados.get(c):
                 raise ValueError(f"Campo obrigatório ausente ou vazio na notícia: '{c}'")
 
+        slug = str(dados["slug"]).strip()
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+            raise ValueError(
+                f"Slug inválido na notícia '{dados['id']}': '{dados['slug']}'. Deve estar em kebab-case ASCII."
+            )
+
         if dados["category"] not in CATEGORIAS_VALIDAS:
             raise ValueError(
                 f"Categoria inválida '{dados['category']}'. Deve ser uma de: {sorted(CATEGORIAS_VALIDAS)}"
@@ -194,6 +200,15 @@ class ValidadorSchemaAstro:
 
         if not isinstance(dados["news"], list) or len(dados["news"]) == 0:
             raise ValueError("O campo 'news' da edição deve ser uma lista não-vazia de IDs de notícias.")
+
+        if len(set(dados["news"])) != len(dados["news"]):
+            raise ValueError("O campo 'news' da edição contém IDs duplicados.")
+
+        slug = str(dados["slug"]).strip()
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug):
+            raise ValueError(
+                f"Slug inválido na edição '{dados['id']}': '{dados['slug']}'. Deve estar em kebab-case ASCII."
+            )
 
 
 class ExportadorAstro:
@@ -280,6 +295,8 @@ class ExportadorAstro:
                         "sentimento": art_info.get("sentimento") or "NEUTRO",
                         "intensidade_sentimento": art_info.get("intensidade_sentimento") or 70,
                         "score": st.get("score", 10.0),
+                        "url": art_info.get("url"),
+                        "portal_nome": art_info.get("portal_nome"),
                         "portais": [art_info.get("portal_nome")] if art_info.get("portal_nome") else [],
                         "polymarket": {
                             "pergunta": art_info.get("polymarket_pergunta") or f"A tendência de {st.get('macro_tema')} continuará nos próximos 7 dias?",
@@ -300,13 +317,20 @@ class ExportadorAstro:
 
         noticias_exportadas_ids: List[str] = []
         arquivos_gerados: List[str] = []
+        slugs_em_uso = self._carregar_slugs_existentes()
 
         # Exportar cada um dos tópicos como notícia individual
         for idx, topico in enumerate(topicos, start=1):
             news_id = f"real-news-{data_edicao}-{idx}"
             raw_title = topico.get("titulo") or f"Destaque #{idx} — {data_edicao}"
-            slug_base = normalizar_slug(raw_title)
-            news_slug = f"{data_edicao}-{idx}-{slug_base}" if slug_base else f"{data_edicao}-{idx}"
+            slug_fonte = topico.get("slug") or raw_title
+            slug_base = normalizar_slug(str(slug_fonte))
+            prefixo = f"{data_edicao}-{idx}"
+            if slug_base and not slug_base.startswith(prefixo):
+                candidato_slug = f"{prefixo}-{slug_base}"
+            else:
+                candidato_slug = slug_base or prefixo
+            news_slug = self._garantir_slug_unico(candidato_slug, news_id, slugs_em_uso)
 
             categoria = normalizar_categoria(topico.get("categoria"))
             sentimento_astro = normalizar_sentimento_astro(topico.get("sentimento"))
@@ -358,6 +382,22 @@ class ExportadorAstro:
             if sentimento_astro is not None:
                 nlp_obj["sentiment"] = sentimento_astro
 
+            source_raw = topico.get("source") if isinstance(topico.get("source"), dict) else {}
+            portais = topico.get("portais") or []
+            source_name = (
+                source_raw.get("name")
+                or topico.get("portal_nome")
+                or (portais[0] if portais else None)
+                or "The Agro News Engine"
+            )
+            source_url = source_raw.get("url") or topico.get("url")
+            source_obj: Dict[str, Any] = {
+                "name": source_name,
+                "accessedAt": published_iso,
+            }
+            if source_url and str(source_url).strip() not in {"", "#"}:
+                source_obj["url"] = str(source_url).strip()
+
             news_obj: Dict[str, Any] = {
                 "id": news_id,
                 "slug": news_slug,
@@ -372,12 +412,8 @@ class ExportadorAstro:
                 "is_featured": (idx == 1),
                 "heroImage": "https://images.unsplash.com/photo-1592982537447-7440770cbfc9?auto=format&fit=crop&w=1200&q=85",
                 "heroAlt": raw_title,
-                "source": {
-                    "name": "The Agro News Engine",
-                    "url": "https://theagronews.com.br",
-                    "accessedAt": published_iso,
-                },
-                "sources_count": len(topico.get("portais", [])) or 1,
+                "source": source_obj,
+                "sources_count": len(portais) or 1,
                 "tags": [categoria, "agronegócio", "inteligência"],
                 "nlp": nlp_obj,
             }
@@ -424,6 +460,36 @@ class ExportadorAstro:
             "noticias_exportadas": noticias_exportadas_ids,
             "arquivos_gerados": arquivos_gerados,
         }
+
+    def _carregar_slugs_existentes(self) -> Dict[str, str]:
+        """Mapeia slug -> id das notícias já gravadas no diretório do portal."""
+        mapa: Dict[str, str] = {}
+        for caminho in sorted(self.news_dir.glob("*.json")):
+            try:
+                dados = json.loads(caminho.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            slug = str(dados.get("slug") or "").strip()
+            news_id = str(dados.get("id") or caminho.stem).strip()
+            if slug:
+                mapa[slug] = news_id
+        return mapa
+
+    def _garantir_slug_unico(
+        self,
+        candidato: str,
+        news_id: str,
+        slugs_em_uso: Dict[str, str],
+    ) -> str:
+        """Garante unicidade global do slug, preservando idempotência para o mesmo news_id."""
+        base = candidato.strip("-") or normalizar_slug(news_id)
+        slug = base
+        sufixo = 2
+        while slug in slugs_em_uso and slugs_em_uso[slug] != news_id:
+            slug = f"{base}-{sufixo}"
+            sufixo += 1
+        slugs_em_uso[slug] = news_id
+        return slug
 
     def _gravar_json_atomico(self, caminho: Path, dados: Dict[str, Any]) -> None:
         """Grava JSON de forma atômica com arquivo temporário para evitar leituras corrompidas."""
