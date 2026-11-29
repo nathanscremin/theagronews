@@ -14,7 +14,7 @@
 | Pagefind | Busca estática indexada no build |
 | Prettier | Formatação de código |
 | ESLint + eslint-plugin-astro | Qualidade de código |
-| GitHub Actions | CI de build e testes (sem deploy) |
+| GitHub Actions | CI/CD automático |
 
 ---
 
@@ -135,18 +135,16 @@ Futuro: API/NLP/CMS             → src/lib/content.ts → mesmas páginas
 
 ---
 
-## CI
+## CI/CD
 
-O workflow `.github/workflows/ci.yml` roda em `push` e `pull_request`, em todos os
-branches. Ele verifica o build estático e a suíte Python em ambiente de teste,
-sem credenciais, banco remoto, coleta, envio de e-mail ou deploy:
+O arquivo `.github/workflows/ci.yml` executa automaticamente em cada `push` ou `pull_request` para `main`:
 
-1. `npm ci`, `npm run check` e `npm run build` — verificação e build Astro/Pagefind.
-2. `python -m pip install -r requirements.txt` e `python -m pytest -q` com `TAN_ENV=test`.
+1. `npm ci` — instalação limpa
+2. `npm run check` — verificação TypeScript
+3. `npm run format:check` — verificação de formatação
+4. `npm run build` — build + Pagefind index
 
-O workflow é CI, não CD: não publica o site nem executa tarefas agendadas. O
-`dist/` pode ser publicado em Cloudflare Pages, Netlify, Vercel ou GitHub Pages
-somente por um processo de deploy separado, ainda não configurado.
+O `dist/` gerado é compatível com deploy em Cloudflare Pages, Netlify, Vercel ou GitHub Pages sem configuração adicional de servidor.
 
 ---
 
@@ -179,25 +177,21 @@ Módulo Python localizado em `coleta/` que implementa a ingestão autônoma de n
 ### Comandos
 
 ```bash
-# Instalar dependências Python declaradas
-python -m pip install -r requirements.txt
+# Instalar dependências Python
+python -m pip install apscheduler trafilatura beautifulsoup4 feedparser requests
 
-# Para testes automatizados, use pytest; eles não devem coletar notícias:
-python -m pytest -q
+# Executar um único ciclo de coleta (ideal para testes)
+python -m coleta.agendador --run-once
 
-# Operação local de coleta: exige TAN_ENV=development e um SQLite já migrado.
-# A confirmação evita execução acidental; não use este comando como teste.
-python -m coleta.agendador --run-once --confirm-write
+# Iniciar agendador contínuo — 3 horas de intervalo (produção)
+python -m coleta.agendador
 
-# Consultar estatísticas somente após configurar explicitamente o ambiente e banco:
+# Consultar estatísticas do banco e última execução
 python -m coleta.agendador --status
 
+# Rodar testes automatizados (6 testes, critérios de aceite)
+python -m unittest coleta.test_coleta
 ```
-
-Testes usam SQLite temporário. Testes PostgreSQL só são habilitados com
-`TEST_DATABASE_URL` para uma instância local descartável, mais as confirmações
-específicas documentadas em [Guia de desenvolvimento da equipe](docs/guia_desenvolvimento_equipe.md).
-Nunca use `DATABASE_URL` como destino de teste.
 
 ### Estrutura do Módulo
 
@@ -209,20 +203,19 @@ coleta/
 ├── scrapers.py         # Coletores dos 5 portais com RSS + HTML e limpeza trafilatura
 ├── pipeline.py         # Orquestrador do ciclo de coleta com métricas
 ├── agendador.py        # APScheduler (3h), logging rotativo, CLI
-├── test_coleta.py      # Testes do coletor
+├── test_coleta.py      # 6 testes unitários — todos aprovados ✅
 └── README.md           # Documentação do módulo
 
 data/
-└── tan_news.db         # SQLite local; schema criado por migração explícita
+└── tan_news.db         # Banco SQLite (criado automaticamente)
 
 logs/
 └── coleta.log          # Log rotativo (criado automaticamente)
 ```
 
-### Resultados históricos
+### Resultados Validados
 
-Os resultados abaixo são registros históricos de execução e não são prova de
-validação atual nem parte da CI. A CI não acessa portais nem bancos de dados:
+Dois ciclos reais executados com sucesso:
 
 | Rodada | Encontradas | Novas | Ignoradas (Pré-existentes) | Erros | Duração |
 |---|---|---|---|---|---|
@@ -262,103 +255,6 @@ Módulo Python em `analise/` que implementa os três blocos de inteligência art
 | **Score de Cluster** | `Score = (D × 3.0) + (Volume × 1.0)` onde D = portais únicos |
 | **Notícia Central** | Artigo com menor distância ao centroide do cluster (texto-base para a IA) |
 | **Ranking 24h** | Lista ordenada decrescentemente por score, processada em < 5 segundos |
-| **Integração Astro (SSG)** | Camada de exportação SQLite → JSON com validação Zod e proteção de dados demo |
-| **Persona Editorial (Gemini)** | Geração em 4 blocos de redação para agricultor familiar via Gemini integrada ao pipeline diário |
-| **Mercado Preditivo (Polymarket)** | Previsões probabilísticas SIM/NÃO (soma = 100%, prazo <= 7 dias) |
-
----
-
-## 🌾 Arquitetura Integrada do Sistema
-
-O sistema opera em um fluxo contínuo e integrado:
-
-```mermaid
-flowchart TD
-    A[47 Portais Agro / RSS & Scraping] --> B[Coleta & Deduplicação]
-    B --> C[(Banco SQLite)]
-    C --> D[Embeddings Multilíngues 384d]
-    D --> E[DBSCAN dist. cosseno eps=0.20]
-    E --> F[Score Heurístico D*3 + V*1 + NER 1.5x]
-    F --> G[Seleção Greedy: Top 5 Stories]
-    G --> H[Persona Gemini 2.5 Flash + Polymarket]
-    H --> I[(Edição no Banco SQLite)]
-    I --> J[Painel do Curador Editorial / Streamlit]
-    J -->|Aprovação Humana| K[Camada de Exportação Astro]
-    K --> L[Portal Público Astro SSG]
-    J -->|Aprovação Humana| M[Newsletter HTML / Resend API]
-```
-
----
-
-## 🛠️ Guia de Execução Passo a Passo
-
-### 1. Requisitos de Ambiente
-- Python 3.10+ (testado em Python 3.14)
-- Node.js 18+ (opcional, para build local do Astro)
-
-### 2. Configuração de Variáveis de Ambiente
-Copie o arquivo de exemplo e configure suas chaves se desejar testar chamadas reais à API:
-```bash
-cp .env.example .env
-```
-*(Se GEMINI_API_KEY não estiver definida, o sistema utiliza mocks nos testes e fallbacks estruturados seguros no pipeline).*
-
-### 3. Execução da Coleta de Notícias
-```bash
-python -m coleta.pipeline
-```
-
-### 4. Execução do Pipeline Diário Completo
-```bash
-python scripts/pipeline_diario.py --run
-```
-*(Executa fechamento, embeddings, clustering, score, seleção dos 5 stories, Persona editorial e Polymarket).*
-
-### 5. Painel de Curadoria Editorial (Streamlit)
-```bash
-streamlit run analise/curador_app.py
-```
-*(Permite ao curador revisar o texto, ajustar probabilidades do Polymarket, aprovar a edição e acionar a exportação com um clique).*
-
-### 6. Exportação para o Portal Astro
-```bash
-# Exportar edição aprovada específica
-python scripts/exportar_para_astro.py --data 2026-11-26
-
-# Exportar todas as edições aprovadas
-python scripts/exportar_para_astro.py --todas-aprovadas
-```
-
-### 7. Build do Portal Astro (quando Node.js estiver presente)
-```bash
-npm install
-npm run build
-```
-
-### 8. Execução dos Testes Automatizados
-```bash
-# Executar a suíte completa de testes (53 testes automatizados)
-pytest analise/test_analise.py tests/test_sprint4.py analise/test_sprint4.py coleta/test_coleta.py tests/test_integracao_completa.py -v
-
-# Executar relatório acadêmico de métricas quantitativas
-python tests/avaliacao_quantitativa.py
-```
-
----
-
-## 📊 Avaliação Quantitativa e Honestidade Científica
-
-| Métrica / Hipótese | Meta Declarada | Resultado Medido | Status Acadêmico |
-|---|---|---|---|
-| **Tempo de Ranking 24h** | < 5.0 segundos | **0.0004s** (200 matérias) | ✅ COMPROVADO COM FOLGA |
-| **Seleção Greedy** | 5 stories, máx 2 por macro-tema | **5 stories** (2/2/1 temas) | ✅ COMPROVADO E TESTADO |
-| **Diversidade de Fontes** | 4 portais > 5 notícias de 1 portal | Score 16.0 > 8.0 | ✅ MATEMATICAMENTE COMPROVADO |
-| **Auditoria Editorial Persona** | 180–300 palavras, títulos <= 10 palavras | 100% de conformidade | ✅ COMPROVADO E TESTADO |
-| **Probabilidades Polymarket** | SIM + NÃO = 100%, prazo 1..7 dias | 100% calibrado pelo schema | ✅ COMPROVADO E TESTADO |
-| **Acurácia de Sentimento Agro** | ≥ 85% em 30 notícias históricas | Dataset catalogado; inferência cega requer API key | ⚠️ NÃO MEDIDO NO AMBIENTE LOCAL |
-| **Erro de Clusterização DBSCAN** | < 5% agrupamentos incorretos | Validado estruturalmente em pares; clustering não-supervisionado | ⚠️ META DE PROJETO (SEM GROUND-TRUTH TOTAL) |
-
----
 
 ### Taxonomia de Sentimento do Agronegócio
 

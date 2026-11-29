@@ -258,39 +258,64 @@ def analisar_clusters_ner(
 # ---------------------------------------------------------------------------
 
 def salvar_ner_artigo(db: Any, artigo_id: int, resultado_ner: Dict[str, Any]) -> None:
-    """Persist the NER result into columns installed by schema migrations."""
+    """
+    Persiste resultado NER no artigo. Migração suave das colunas:
+      - ner_termos        TEXT   (JSON array de strings)
+      - ner_categorias    TEXT   (JSON array de strings)
+      - ner_tem_estrategico INTEGER (0 ou 1)
+
+    As colunas são criadas via ALTER TABLE caso não existam (migração suave).
+
+    Args:
+        db: Instância de DatabaseManager (ou qualquer objeto com .conn ou .execute).
+        artigo_id: ID do artigo a atualizar.
+        resultado_ner: Dict retornado por extrair_entidades().
+    """
     ner_termos = json.dumps(resultado_ner.get("termos_estrategicos", []), ensure_ascii=False)
     ner_categorias = json.dumps(resultado_ner.get("categorias_ativas", []), ensure_ascii=False)
     ner_tem_estrategico = 1 if resultado_ner.get("tem_entidade_estrategica") else 0
-    if hasattr(db, "get_connection"):
-        with db.get_connection() as conn:
-            conn.execute(
-                """
-                UPDATE artigos
-                SET ner_termos = ?,
-                    ner_categorias = ?,
-                    ner_tem_estrategico = ?
-                WHERE id = ?
-                """,
-                (ner_termos, ner_categorias, ner_tem_estrategico, artigo_id),
-            )
-            conn.commit()
+
+    # Detectar conexão SQLite subjacente
+    conn = getattr(db, "conn", None) or getattr(db, "_conn", None)
+    if conn is None:
+        logger.error("salvar_ner_artigo: db não possui atributo 'conn' ou '_conn'.")
         return
 
-    conn = db if hasattr(db, "execute") else (
-        getattr(db, "conn", None) or getattr(db, "_conn", None)
-    )
-    if conn is None:
-        raise TypeError("db deve ser DatabaseManager ou uma conexão com execute().")
-    conn.execute(
-        """
-        UPDATE artigos
-        SET ner_termos = ?,
-            ner_categorias = ?,
-            ner_tem_estrategico = ?
-        WHERE id = ?
-        """,
-        (ner_termos, ner_categorias, ner_tem_estrategico, artigo_id),
-    )
-    if hasattr(conn, "commit"):
+    # Migração suave — adicionar colunas se não existirem
+    _garantir_colunas_ner(conn)
+
+    try:
+        conn.execute(
+            """
+            UPDATE artigos
+            SET ner_termos = ?,
+                ner_categorias = ?,
+                ner_tem_estrategico = ?
+            WHERE id = ?
+            """,
+            (ner_termos, ner_categorias, ner_tem_estrategico, artigo_id),
+        )
         conn.commit()
+        logger.debug("NER salvo para artigo id=%d.", artigo_id)
+    except Exception as exc:
+        logger.error("Erro ao salvar NER para artigo id=%d: %s", artigo_id, exc)
+
+
+def _garantir_colunas_ner(conn: Any) -> None:
+    """
+    Adiciona colunas NER à tabela 'artigos' caso ainda não existam.
+    Idempotente — ignora erros de 'duplicate column name'.
+    """
+    colunas = [
+        ("ner_termos", "TEXT"),
+        ("ner_categorias", "TEXT"),
+        ("ner_tem_estrategico", "INTEGER"),
+    ]
+    for col_nome, col_tipo in colunas:
+        try:
+            conn.execute(f"ALTER TABLE artigos ADD COLUMN {col_nome} {col_tipo}")
+            conn.commit()
+            logger.info("Coluna '%s' adicionada à tabela artigos.", col_nome)
+        except Exception:
+            # Coluna já existe — ignorar
+            pass

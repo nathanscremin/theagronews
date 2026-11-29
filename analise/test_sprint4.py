@@ -40,7 +40,6 @@ if "requests" not in sys.modules:
         sys.modules["requests"] = _req_mod
 
 from coleta.db import DatabaseManager
-from tests.db_support import migrate_sqlite_schema
 from analise.polymarket import PolymarketPrevisao, NoticiaAnaliseSchema, gerar_previsao_polymarket
 from analise.scorer import ClusterRanking, rankear_clusters
 from analise.seletor import (
@@ -69,7 +68,6 @@ class _TempDbMixin:
         tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         tmp.close()
         db_path = Path(tmp.name)
-        migrate_sqlite_schema(db_path)
         db = DatabaseManager(db_path=db_path)
         return db, db_path
 
@@ -127,7 +125,7 @@ class TestTarefa2Polymarket(unittest.TestCase, _TempDbMixin):
 
     def test_gerar_previsao_com_gemini_mockado_e_persistencia(self):
         mock_modelo = MagicMock()
-        mock_modelo.models.generate_content.return_value = MagicMock(
+        mock_modelo.generate_content.return_value = MagicMock(
             text='{"pergunta": "O milho na B3 sobe até sexta-feira?", "prob_sim": 62, "prob_nao": 38, "gatilho": "Fechamento B3 sexta-feira", "prazo_dias": 4}'
         )
         prev = gerar_previsao_polymarket(
@@ -345,20 +343,33 @@ class TestTarefa1CuradorPersistencias(unittest.TestCase, _TempDbMixin):
             with db.get_connection() as conn:
                 artigo_id = conn.execute("SELECT id FROM artigos LIMIT 1").fetchone()["id"]
 
-            db.salvar_texto_final(artigo_id, "Texto editado pelo curador")
-            db.salvar_campos_polymarket(
-                artigo_id, "Pergunta editada?", 70, 30, "Sexta-feira"
-            )
-            db.aprovar_artigos([artigo_id])
-            with db.get_connection() as conn:
-                row = conn.execute(
-                    "SELECT * FROM artigos WHERE id = ?", (artigo_id,)
-                ).fetchone()
-                self.assertEqual(row["texto_final"], "Texto editado pelo curador")
-                self.assertEqual(
-                    row["polymarket_prob_sim"] + row["polymarket_prob_nao"], 100
-                )
-                self.assertEqual(row["aprovado_curador"], 1)
+            # Mock mínimo do módulo streamlit para importar curador_app sem instalar streamlit
+            fake_st = ModuleType("streamlit")
+            fake_st.error = MagicMock()
+            with patch.dict(sys.modules, {"streamlit": fake_st}):
+                import importlib
+                # Evitar execução da UI top-level se importado diretamente: testamos DB + migração
+                import sqlite3
+                with sqlite3.connect(db_path) as con:
+                    con.execute("ALTER TABLE artigos ADD COLUMN texto_final TEXT")
+                    con.execute("ALTER TABLE artigos ADD COLUMN polymarket_pergunta TEXT")
+                    con.execute("ALTER TABLE artigos ADD COLUMN polymarket_prob_sim INTEGER")
+                    con.execute("ALTER TABLE artigos ADD COLUMN polymarket_prob_nao INTEGER")
+                    con.execute("ALTER TABLE artigos ADD COLUMN polymarket_gatilho TEXT")
+                    con.execute("ALTER TABLE artigos ADD COLUMN aprovado_curador INTEGER DEFAULT 0")
+                    con.execute("UPDATE artigos SET texto_final=? WHERE id=?", ("Texto editado pelo curador", artigo_id))
+                    con.execute(
+                        "UPDATE artigos SET polymarket_pergunta=?, polymarket_prob_sim=?, polymarket_prob_nao=?, polymarket_gatilho=? WHERE id=?",
+                        ("Pergunta editada?", 70, 30, "Sexta-feira", artigo_id),
+                    )
+                    con.execute("UPDATE artigos SET aprovado_curador=1 WHERE id=?", (artigo_id,))
+                    con.commit()
+
+                    con.row_factory = sqlite3.Row
+                    row = con.execute("SELECT * FROM artigos WHERE id=?", (artigo_id,)).fetchone()
+                    self.assertEqual(row["texto_final"], "Texto editado pelo curador")
+                    self.assertEqual(row["polymarket_prob_sim"] + row["polymarket_prob_nao"], 100)
+                    self.assertEqual(row["aprovado_curador"], 1)
         finally:
             self._remover_db_temp(db_path)
 

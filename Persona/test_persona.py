@@ -8,14 +8,8 @@ Valida a conformidade editorial contra o prompt oficial:
 """
 
 import re
-import sys
-from pathlib import Path
-
-# Ajustar sys.path para garantir importações corretas
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
 from Persona.system_prompt import FEW_SHOT_CORPUS, NewsletterArticle
-from Persona.gerar_materia import _auditar, gerar_materia_para_dados
+from Persona.gerar_materia import _auditar
 
 def testar_exemplos_few_shot():
     print("=== Testando Conformidade Editorial dos Exemplos Few-Shot ===")

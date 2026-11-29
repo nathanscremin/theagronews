@@ -18,11 +18,15 @@ from dotenv import load_dotenv
 
 from analise.email_template import renderizar_newsletter_completa_html
 
+# Carregar variáveis de ambiente (.env)
+load_dotenv()
+
 logger = logging.getLogger("analise.email_service")
 
 # Diretório para exportação de prévias locais
 BASE_DIR = Path(__file__).resolve().parents[1]
 LOGS_DIR = BASE_DIR / "logs"
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 class EmailService:
@@ -40,47 +44,21 @@ class EmailService:
         resend_api_key: Optional[str] = None,
         sendgrid_api_key: Optional[str] = None,
     ):
-        environment = os.getenv("TAN_ENV", "").strip().lower()
-        if environment != "test":
-            load_dotenv(BASE_DIR / ".env", override=False)
-            environment = os.getenv("TAN_ENV", "").strip().lower()
-        if environment not in {"development", "test", "production"}:
-            raise RuntimeError("Defina TAN_ENV explicitamente para o serviço de e-mail.")
-        self.environment = environment
-
-        requested_provider = (provider or os.getenv("EMAIL_PROVIDER", "")).lower().strip()
-        if environment == "test":
-            if provider and requested_provider not in {"simulado", "simulated"}:
-                raise RuntimeError("Testes só podem usar o provedor de e-mail simulado.")
-            self.provider = "simulado"
-            self.resend_api_key = None
-            self.sendgrid_api_key = None
-            self.from_email = from_email or "The Agro News <newsletter@theagronews.com.br>"
-            return
-
         self.resend_api_key = resend_api_key or os.getenv("RESEND_API_KEY")
         self.sendgrid_api_key = sendgrid_api_key or os.getenv("SENDGRID_API_KEY")
-        if requested_provider in {"simulado", "simulated"}:
-            self.provider = "simulado"
-        elif requested_provider:
-            self.provider = requested_provider
-        elif environment == "production":
-            raise RuntimeError(
-                "Production exige EMAIL_PROVIDER configurado explicitamente."
-            )
+
+        # Selecionar provedor prioritário
+        provider_env = os.getenv("EMAIL_PROVIDER", "").lower().strip()
+        if provider:
+            self.provider = provider.lower().strip()
+        elif provider_env:
+            self.provider = provider_env
         elif self.resend_api_key:
             self.provider = "resend"
         elif self.sendgrid_api_key:
             self.provider = "sendgrid"
         else:
             self.provider = "simulado"
-
-        if self.provider not in {"simulado", "resend", "sendgrid"}:
-            raise ValueError("EMAIL_PROVIDER deve ser simulado, resend ou sendgrid.")
-        if self.provider == "resend" and not self.resend_api_key:
-            raise RuntimeError("RESEND_API_KEY é obrigatória para o provedor Resend.")
-        if self.provider == "sendgrid" and not self.sendgrid_api_key:
-            raise RuntimeError("SENDGRID_API_KEY é obrigatória para o provedor SendGrid.")
 
         self.from_email = from_email or os.getenv(
             "NEWSLETTER_FROM_EMAIL", "The Agro News <newsletter@theagronews.com.br>"
@@ -115,25 +93,12 @@ class EmailService:
             ", ".join(destinatarios),
         )
 
-        if self.provider == "simulado":
-            return self._enviar_simulado(assunto, html_content, destinatarios, texto_plano)
-        if self.environment == "test":
-            raise RuntimeError("O ambiente de teste não pode enviar e-mails externos.")
-        if self.environment == "production":
-            if os.getenv("TAN_ALLOW_PRODUCTION_EMAILS") != "CONFIRM_PRODUCTION_EMAILS":
-                raise RuntimeError(
-                    "Envio em production exige TAN_ALLOW_PRODUCTION_EMAILS."
-                )
-        elif os.getenv("TAN_ALLOW_EMAIL_TEST") != "CONFIRM_EMAIL_TEST":
-            raise RuntimeError(
-                "Envio fora de production exige TAN_ALLOW_EMAIL_TEST."
-            )
-
-        if self.provider == "resend":
+        if self.provider == "resend" and self.resend_api_key:
             return self._enviar_via_resend(assunto, html_content, destinatarios, texto_plano)
-        if self.provider == "sendgrid":
+        elif self.provider == "sendgrid" and self.sendgrid_api_key:
             return self._enviar_via_sendgrid(assunto, html_content, destinatarios, texto_plano)
-        raise RuntimeError("Provedor de e-mail sem configuração válida.")
+        else:
+            return self._enviar_simulado(assunto, html_content, destinatarios, texto_plano)
 
     def _enviar_via_resend(
         self,
@@ -256,7 +221,6 @@ class EmailService:
         Salva a edição renderizada em `logs/newsletter_preview.html`.
         """
         preview_file = LOGS_DIR / "newsletter_preview.html"
-        LOGS_DIR.mkdir(parents=True, exist_ok=True)
         preview_file.write_text(html_content, encoding="utf-8")
 
         mock_id = f"sim-{datetime.now().strftime('%Y%m%d%H%M%S')}"
