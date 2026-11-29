@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 import tempfile
 import unittest
@@ -137,6 +138,24 @@ class TestVersionedMigrations(TemporaryDatabaseCase):
             )
         with self.assertRaisesRegex(MigrationError, "checksum divergente"):
             runner.check()
+
+    def test_windows_line_ending_checksum_is_accepted(self):
+        runner = self.create_runner()
+        runner.upgrade()
+        migration_path = Path(runner.migrations[0].module.__file__)
+        source = migration_path.read_bytes()
+        normalized = source.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        windows_checksum = hashlib.sha256(
+            normalized.replace(b"\n", b"\r\n")
+        ).hexdigest()
+
+        with runner.engine.begin() as connection:
+            connection.execute(
+                text("UPDATE schema_migrations SET checksum = :checksum WHERE version = 1"),
+                {"checksum": windows_checksum},
+            )
+
+        self.assertEqual(runner.check()["current_version"], 2)
 
     def test_unknown_version_blocks_schema_use(self):
         runner = self.create_runner()
