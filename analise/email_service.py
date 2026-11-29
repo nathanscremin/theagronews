@@ -7,10 +7,17 @@ Sprint 4 — Dupla C (Cards 8.14, 8.16 / US-14, US-16).
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
+
+# Garantir que a raiz do projeto esteja no sys.path
+_RAIZ_PROJETO = Path(__file__).resolve().parents[1]
+if str(_RAIZ_PROJETO) not in sys.path:
+    sys.path.insert(0, str(_RAIZ_PROJETO))
+
 import json
 import logging
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 import requests
@@ -283,3 +290,61 @@ def enviar_edicao_teste(
         assunto=f"[TESTE SQUAD 3] The Agro News — Edição Especial de Validação",
     )
     return resultado
+
+
+if __name__ == "__main__":
+    import sys
+    import argparse
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+
+    parser = argparse.ArgumentParser(description="Disparo de teste do EmailService")
+    parser.add_argument(
+        "--to",
+        "--destinatario",
+        dest="destinatario",
+        default="delivered@resend.dev",
+        help="E-mail destinatário para teste (padrão: delivered@resend.dev)",
+    )
+    args = parser.parse_args()
+
+    svc = EmailService()
+    print(f"\n==========================================")
+    print(f" [EmailService] Teste de Disparo")
+    print(f" Provedor ativo : {svc.provider}")
+    print(f" Remetente (From): {svc.from_email}")
+    print(f" Destinatário   : {args.destinatario}")
+    print(f"==========================================\n")
+
+    edicao_mock = {
+        "data_edicao": datetime.now().strftime("%d/%m/%Y"),
+        "destaque_principal": {
+            "titulo": "Safra Recorde de Soja no Brasil e Validação do Envio",
+            "categoria": "brasil",
+            "resumao": "Este é um e-mail de teste operacional validando a infraestrutura de entrega da The Agro News via Resend API.",
+            "o_que_aconteceu": "A infraestrutura de e-mail foi configurada com sucesso e a integração com a API do Resend está operacional.",
+            "o_que_muda_pra_voce": "As edições matinais diárias agora podem ser enviadas diretamente para os assinantes e equipe de curadoria.",
+            "e_agora": "Tudo pronto para os disparos automatizados do pipeline diário.",
+            "fechamento": "No agro, informação antecipada é dinheiro no bolso.",
+            "sentimento": "POSITIVO",
+            "intensidade_sentimento": 95,
+            "justificativa_sentimento": "Validação de infraestrutura concluída com êxito.",
+            "polymarket": {
+                "pergunta": "O pipeline matinal das 05h00 executará com 100% de sucesso?",
+                "prob_sim": 95,
+                "prob_nao": 5,
+                "gatilho_resolucao": "Logs de execução no CloudWatch/Local às 05h05.",
+                "data_limite": "Amanhã às 05h00",
+            },
+        },
+        "demais_noticias": [],
+    }
+
+    res = svc.disparar_edicao(
+        edicao_data=edicao_mock,
+        destinatarios=[args.destinatario],
+        assunto=f"The Agro News — Teste de Validação ({datetime.now().strftime('%d/%m/%Y')}) ☕",
+    )
+    print("\nResultado do envio:")
+    print(json.dumps(res, indent=2, ensure_ascii=False))
+
