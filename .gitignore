@@ -1,0 +1,26 @@
+node_modules/
+dist/
+.astro/
+.env
+.env.*
+!.env.example
+*.log
+logs/
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Banco SQLite local (gerado em tempo de execução)
+data/tan_news.db
+data/*.db-wal
+data/*.db-shm
+
+# Arquivos temporários de extração
+archives/extracted_prd.txt
+
+# Backups locais com dados potencialmente sensíveis
+backups/
